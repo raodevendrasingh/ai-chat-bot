@@ -11,12 +11,28 @@ import {
   type AttachmentData,
 } from "@/components/ai-elements/attachments";
 import {
+  ChainOfThought,
+  ChainOfThoughtContent,
+  ChainOfThoughtHeader,
+  ChainOfThoughtStep,
+  ChainOfThoughtSearchResults,
+  ChainOfThoughtSearchResult,
+  CloseChainOfThought,
+} from "@/components/ai-elements/chain-of-thought";
+import {
   Conversation,
   ConversationContent,
   ConversationDownload,
   ConversationEmptyState,
   ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
+import {
+  InlineCitation,
+  InlineCitationCard,
+  InlineCitationCardBody,
+  InlineCitationCardTrigger,
+  InlineCitationSource,
+} from "@/components/ai-elements/inline-citation";
 import {
   Message,
   MessageAction,
@@ -89,7 +105,7 @@ import {
   ThumbsUpIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 // ─── Model Definitions ───────────────────────────────────────────────────────
@@ -338,6 +354,72 @@ const ChatMessage = ({
             output: unknown;
             errorText?: string;
           };
+
+          if (t.type === "tool-webSearch") {
+            const isDone = t.state !== "input-streaming";
+            const searchInput = t.input as { query?: string } | undefined;
+            const searchOutput = t.output as
+              | { results?: unknown[] }
+              | undefined;
+            const results = searchOutput?.results;
+
+            return (
+              <ChainOfThought key={t.type} defaultOpen={isLast}>
+                <ChainOfThoughtHeader>
+                  <span>Searching</span>
+                </ChainOfThoughtHeader>
+                <ChainOfThoughtContent>
+                  <ChainOfThoughtStep
+                    label={`Query: "${searchInput?.query ?? "Loading..."}"`}
+                    status="complete"
+                  />
+                  {isDone && results && (
+                    <ChainOfThoughtStep
+                      label="Found Results"
+                      description={`${results.length} pages found`}
+                      status="complete"
+                    >
+                      <ChainOfThoughtSearchResults className="mt-2 border flex flex-col items-start p-2 rounded-lg bg-secondary/20">
+                        {Array.isArray(results) &&
+                          results.map((result: unknown, i: number) => {
+                            const r = result as {
+                              url?: string;
+                              title?: string;
+                              id?: string;
+                            };
+                            const href = r.url ?? "#";
+                            const keyId = r.id ?? r.url ?? i.toString();
+                            let displayTitle = r.title || "Source";
+                            if (displayTitle === "Source" && r.url) {
+                              try {
+                                displayTitle = new URL(r.url).hostname;
+                              } catch {
+                                // Ignore URL parsing errors
+                              }
+                            }
+
+                            return (
+                              <ChainOfThoughtSearchResult key={keyId}>
+                                <a
+                                  href={href}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="hover:underline"
+                                >
+                                  {displayTitle}
+                                </a>
+                              </ChainOfThoughtSearchResult>
+                            );
+                          })}
+                      </ChainOfThoughtSearchResults>
+                    </ChainOfThoughtStep>
+                  )}
+                  <CloseChainOfThought />
+                </ChainOfThoughtContent>
+              </ChainOfThought>
+            );
+          }
+
           return (
             <Tool key={t.type} defaultOpen={isLast}>
               <ToolHeader
@@ -354,10 +436,85 @@ const ChatMessage = ({
 
         {/* Message Content */}
         <MessageContent>
-          {message.parts?.map((part) => {
+          {message.parts?.map((part, index) => {
             if (part.type === "text" && part.text) {
+              const messageComponents = {
+                a: (props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
+                  const { href, children, ...rest } = props;
+                  const textStr = Array.isArray(children)
+                    ? children.join("")
+                    : String(children ?? "");
+                  const isCitation = /^\[?\d+\]?$/.test(textStr.trim());
+
+                  if (isCitation && href) {
+                    interface SearchResult {
+                      url: string;
+                      title?: string;
+                      text?: string;
+                      favicon?: string;
+                    }
+
+                    // Try to find the source details in tool outputs for a richer hover card
+                    const searchResults = (message.parts ?? []).flatMap((p) => {
+                      if (p.type.startsWith("tool-") && "toolName" in p) {
+                        const toolPart = p as {
+                          toolName: string;
+                          output?: { results?: SearchResult[] };
+                        };
+                        if (
+                          toolPart.toolName === "webSearch" &&
+                          toolPart.output
+                        ) {
+                          return toolPart.output.results ?? [];
+                        }
+                      }
+                      return [];
+                    });
+
+                    const source = searchResults.find((r) => r.url === href);
+                    const hostname = new URL(href).hostname;
+                    const favicon =
+                      source?.favicon ||
+                      `https://www.google.com/s2/favicons?domain=${hostname}&sz=64`;
+
+                    return (
+                      <InlineCitation>
+                        <InlineCitationCard>
+                          <InlineCitationCardTrigger sources={[href]}>
+                            {children}
+                          </InlineCitationCardTrigger>
+                          <InlineCitationCardBody>
+                            <InlineCitationSource
+                              url={href}
+                              title={source?.title || hostname}
+                              description={source?.text}
+                              image={favicon}
+                            />
+                          </InlineCitationCardBody>
+                        </InlineCitationCard>
+                      </InlineCitation>
+                    );
+                  }
+
+                  return (
+                    <a
+                      href={href}
+                      className="text-primary hover:underline"
+                      target="_blank"
+                      rel="noreferrer"
+                      {...rest}
+                    >
+                      {children}
+                    </a>
+                  );
+                },
+              };
+
               return (
-                <MessageResponse key={part.text.slice(0, 30)}>
+                <MessageResponse
+                  key={`${message.id}-text-${index}`}
+                  components={messageComponents}
+                >
                   {part.text}
                 </MessageResponse>
               );
@@ -425,14 +582,30 @@ export default function ChatPage() {
     });
   }, []);
 
-  const { messages, status, sendMessage, regenerate, setMessages } = useChat({
-    transport: new DefaultChatTransport({
+  const activeState = useRef({ model, useWebSearch });
+  useEffect(() => {
+    activeState.current = { model, useWebSearch };
+  }, [model, useWebSearch]);
+
+  const transport = useMemo(() => {
+    return new DefaultChatTransport({
       api: "/api/chat",
-      body: {
-        model,
-        webSearch: useWebSearch,
+      prepareSendMessagesRequest: ({ messages, id }) => {
+        return {
+          body: {
+            messages,
+            id,
+            model: activeState.current.model,
+            webSearch: activeState.current.useWebSearch,
+          },
+        };
       },
-    }),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const { messages, status, sendMessage, regenerate, setMessages } = useChat({
+    transport,
     onError: (error) => {
       toast.error("Failed to send message", {
         description: error.message,
