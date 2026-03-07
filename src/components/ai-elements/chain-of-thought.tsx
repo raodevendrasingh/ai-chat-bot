@@ -144,7 +144,7 @@ export const ChainOfThoughtStep = memo(
           <Icon className="size-4 shrink-0" />
         </div>
       </div>
-      <div className="flex-1 pb-4 overflow-hidden">
+      <div className="flex-1 pb-4 min-w-0">
         <div className="font-medium">{label}</div>
         {description && (
           <div className="text-muted-foreground text-xs">{description}</div>
@@ -160,7 +160,7 @@ export type ChainOfThoughtSearchResultsProps = ComponentProps<"div">;
 export const ChainOfThoughtSearchResults = memo(
   ({ className, ...props }: ChainOfThoughtSearchResultsProps) => (
     <div
-      className={cn("flex flex-wrap items-center gap-2", className)}
+      className={cn("flex flex-wrap gap-2", className)}
       {...props}
     />
   ),

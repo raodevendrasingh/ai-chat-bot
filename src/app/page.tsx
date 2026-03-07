@@ -15,8 +15,6 @@ import {
   ChainOfThoughtContent,
   ChainOfThoughtHeader,
   ChainOfThoughtStep,
-  ChainOfThoughtSearchResults,
-  ChainOfThoughtSearchResult,
   CloseChainOfThought,
 } from "@/components/ai-elements/chain-of-thought";
 import {
@@ -298,10 +296,46 @@ const ChatMessage = ({
     [message.parts],
   );
 
+  const [isSearchExpanded, setIsSearchExpanded] = useState(true);
+
   const toolParts = useMemo(
     () => message.parts?.filter((p) => p.type.startsWith("tool-")) ?? [],
     [message.parts],
   );
+
+  const webSearchParts = useMemo(
+    () =>
+      toolParts.filter(
+        (p) => (p as { type: string }).type === "tool-webSearch",
+      ) as {
+        type: string;
+        state: string;
+        input?: { query?: string };
+        output?: { results?: { url?: string; title?: string; id?: string }[] };
+        errorText?: string;
+      }[],
+    [toolParts],
+  );
+
+  const isAllWebSearchDone = useMemo(
+    () =>
+      webSearchParts.length > 0 &&
+      webSearchParts.every(
+        (t) => t.state !== "input-streaming" && t.state !== "streaming",
+      ),
+    [webSearchParts],
+  );
+
+  // Auto-collapse when done, but keep expanded while running
+  useEffect(() => {
+    if (webSearchParts.length > 0) {
+      if (isAllWebSearchDone) {
+        setIsSearchExpanded(false);
+      } else {
+        setIsSearchExpanded(true);
+      }
+    }
+  }, [isAllWebSearchDone, webSearchParts.length]);
 
   return (
     <Message from={message.role}>
@@ -346,93 +380,117 @@ const ChatMessage = ({
         })}
 
         {/* Tool Invocations */}
-        {toolParts.map((part) => {
-          const t = part as {
+        {(() => {
+          const otherToolParts = (toolParts as {
             type: string;
             state: string;
             input: unknown;
             output: unknown;
             errorText?: string;
-          };
+          }[]).filter((p) => p.type !== "tool-webSearch");
 
-          if (t.type === "tool-webSearch") {
-            const isDone = t.state !== "input-streaming";
-            const searchInput = t.input as { query?: string } | undefined;
-            const searchOutput = t.output as
-              | { results?: unknown[] }
-              | undefined;
-            const results = searchOutput?.results;
+          const totalResultsCount = webSearchParts.reduce(
+            (acc, t) => acc + (t.output?.results?.length ?? 0),
+            0,
+          );
 
-            return (
-              <ChainOfThought key={t.type} defaultOpen={isLast}>
+          const webSearchContent =
+            webSearchParts.length > 0 ? (
+              <ChainOfThought
+                key="merged-web-search"
+                open={isSearchExpanded}
+                onOpenChange={setIsSearchExpanded}
+              >
                 <ChainOfThoughtHeader>
-                  <span>Searching</span>
+                  <span>
+                    {!isAllWebSearchDone
+                      ? "Searching"
+                      : `Reviewed ${totalResultsCount} sources`}
+                  </span>
                 </ChainOfThoughtHeader>
                 <ChainOfThoughtContent>
                   <ChainOfThoughtStep
-                    label={`Query: "${searchInput?.query ?? "Loading..."}"`}
+                    label={
+                      <div className="flex flex-wrap gap-2">
+                        <span>Searching for</span>
+                        {webSearchParts.map((t, idx) => (
+                          <span
+                            key={`query-text-${t.input?.query ?? idx}`}
+                            className="font-medium italic text-foreground"
+                          >
+                            "{t.input?.query ?? "..."}"
+                          </span>
+                        ))}
+                      </div>
+                    }
                     status="complete"
                   />
-                  {isDone && results && (
+
+                  {webSearchParts.some((t) => t.output?.results) && (
                     <ChainOfThoughtStep
                       label="Found Results"
-                      description={`${results.length} pages found`}
                       status="complete"
+                      description={`${totalResultsCount} pages found`}
                     >
-                      <ChainOfThoughtSearchResults className="mt-2 border flex flex-col items-start p-2 rounded-lg bg-secondary/20">
-                        {Array.isArray(results) &&
-                          results.map((result: unknown, i: number) => {
-                            const r = result as {
-                              url?: string;
-                              title?: string;
-                              id?: string;
-                            };
-                            const href = r.url ?? "#";
-                            const keyId = r.id ?? r.url ?? i.toString();
-                            let displayTitle = r.title || "Source";
-                            if (displayTitle === "Source" && r.url) {
+                      <div className="mt-2 w-full border block p-2 rounded-lg bg-secondary/5 max-h-[240px] overflow-y-auto overflow-x-hidden space-y-1.5 scrollbar-thin scrollbar-thumb-primary/20 hover:scrollbar-thumb-primary/30">
+                        {webSearchParts.flatMap((t, partIdx) => {
+                          const results = t.output?.results;
+                          if (!Array.isArray(results)) return [];
+                          return results.map((result, i) => {
+                            const href = result.url ?? "#";
+                            const keyId = `result-${partIdx}-${result.id ?? result.url ?? i}`;
+                            let displayTitle = result.title || "Source";
+                            if (displayTitle === "Source" && result.url) {
                               try {
-                                displayTitle = new URL(r.url).hostname;
+                                displayTitle = new URL(result.url).hostname;
                               } catch {
                                 // Ignore URL parsing errors
                               }
                             }
 
                             return (
-                              <ChainOfThoughtSearchResult key={keyId}>
+                              <div
+                                key={keyId}
+                                className="flex max-w-full items-center gap-1.5 text-xs text-muted-foreground"
+                              >
                                 <a
                                   href={href}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="hover:underline"
+                                  className="hover:underline block truncate text-foreground"
                                 >
                                   {displayTitle}
                                 </a>
-                              </ChainOfThoughtSearchResult>
+                              </div>
                             );
-                          })}
-                      </ChainOfThoughtSearchResults>
+                          });
+                        })}
+                      </div>
                     </ChainOfThoughtStep>
                   )}
-                  <CloseChainOfThought />
+                  {isAllWebSearchDone && <CloseChainOfThought />}
                 </ChainOfThoughtContent>
               </ChainOfThought>
-            );
-          }
+            ) : null;
 
           return (
-            <Tool key={t.type} defaultOpen={isLast}>
-              <ToolHeader
-                type={t.type as "tool-"}
-                state={t.state as "input-streaming"}
-              />
-              <ToolContent>
-                <ToolInput input={t.input} />
-                <ToolOutput output={t.output} errorText={t.errorText} />
-              </ToolContent>
-            </Tool>
+            <>
+              {webSearchContent}
+              {otherToolParts.map((t, idx) => (
+                <Tool key={`${t.type}-${idx}`} defaultOpen={isLast}>
+                  <ToolHeader
+                    type={t.type as "tool-"}
+                    state={t.state as "input-streaming"}
+                  />
+                  <ToolContent>
+                    <ToolInput input={t.input} />
+                    <ToolOutput output={t.output} errorText={t.errorText} />
+                  </ToolContent>
+                </Tool>
+              ))}
+            </>
           );
-        })}
+        })()}
 
         {/* Message Content */}
         <MessageContent>
@@ -472,7 +530,13 @@ const ChatMessage = ({
                     });
 
                     const source = searchResults.find((r) => r.url === href);
-                    const hostname = new URL(href).hostname;
+                    let hostname = href;
+                    try {
+                      hostname = new URL(href).hostname;
+                    } catch {
+                      // fallback to original href
+                    }
+
                     const favicon =
                       source?.favicon ||
                       `https://www.google.com/s2/favicons?domain=${hostname}&sz=64`;

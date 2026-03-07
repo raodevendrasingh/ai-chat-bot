@@ -70,12 +70,19 @@ export const InlineCitationCardTrigger = ({
       variant="secondary"
       {...props}
     >
-      {sources[0] ? (
-        <>
-          {new URL(sources[0]).hostname}{" "}
-          {sources.length > 1 && `+${sources.length - 1}`}
-        </>
-      ) : (
+      {sources[0] ? (() => {
+        let hostname = sources[0];
+        try {
+          hostname = new URL(sources[0]).hostname;
+        } catch {
+          // ignore error
+        }
+        return (
+          <>
+            {hostname} {sources.length > 1 && `+${sources.length - 1}`}
+          </>
+        );
+      })() : (
         "unknown"
       )}
     </Badge>
@@ -270,6 +277,7 @@ export const InlineCitationSource = ({
             src={image}
             alt={title || "Source image"}
             className="size-full object-cover"
+            fill
             onError={(e) => {
               (e.target as HTMLImageElement).style.display = "none";
             }}
